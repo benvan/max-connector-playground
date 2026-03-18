@@ -1,10 +1,12 @@
 /**
- * Gmail onboarding flow — interactive guided setup.
+ * Gmail onboarding flow — interactive guided setup with branching.
  *
- * Step 1: Collect GCP project ID
- * Step 2: Guide through GCP setup with tailored URLs, collect client credentials
- * Step 3: OAuth browser flow (consent → local callback → token exchange)
- * Step 4: Verify Gmail API access
+ * Step 1: Do you have a GCP project? (select)
+ * Step 2a: If yes → collect project ID
+ * Step 2b: If no → walk through project creation, collect project ID
+ * Step 3: Configure project + collect client credentials (dynamic URLs)
+ * Step 4: OAuth browser flow
+ * Step 5: Verify Gmail API access
  */
 
 import { OnboardingFlow } from "@max/connector";
@@ -18,38 +20,72 @@ const REDIRECT_URI = "http://localhost:19876/callback";
 const SCOPE = "https://www.googleapis.com/auth/gmail.readonly";
 
 // ============================================================================
-// Step 1: Collect GCP project ID
+// Step 1: Do you have a GCP project?
 // ============================================================================
 
-const getProject = OnboardingFlow.InputStep.create({
+const hasProjectSelect = OnboardingFlow.SelectStep.create({
+  label: "Do you have a Google Cloud project?",
+  field: "hasProject",
+  async options() {
+    return [
+      { label: "Yes, I have a project ID", value: "yes" },
+      { label: "No, I need to create one", value: "no" },
+    ];
+  },
+});
+
+// ============================================================================
+// Step 2a: Existing project → collect project ID
+// ============================================================================
+
+const enterProjectId = OnboardingFlow.InputStep.after(hasProjectSelect, {
   label: "Google Cloud project",
-  description: `You need a Google Cloud project to use the Gmail API.
+  description: "Enter your GCP project ID (e.g. my-project-489923):",
+  when: (acc) => acc.hasProject === "yes",
+  fields: {
+    projectId: { label: "Project ID", type: "string", required: true },
+  },
+});
 
-If you already have one, enter its project ID below (e.g. my-project-489923).
+// ============================================================================
+// Step 2b: New project → guide creation, collect project ID
+// ============================================================================
 
-If you need to create one:
-  1. Go to https://console.cloud.google.com/projectcreate
-  2. Create the project, then click "Get Started" to set up the OAuth app:
+const createProject = OnboardingFlow.CustomStep.after(hasProjectSelect, {
+  label: "Create a Google Cloud project",
+  when: (acc) => acc.hasProject === "no",
+  async execute(_acc, _ctx, prompter) {
+    prompter.write(`
+Let's create a Google Cloud project.
+
+1. Go to https://console.cloud.google.com/projectcreate
+2. Pick a name and click "Create"
+3. Once created, you'll land on the project dashboard.
+   Go to https://console.cloud.google.com/auth/overview
+   and click "Get Started" to set up the OAuth app:
      - App name: anything (e.g. "max-connector")
      - User support email: your email
      - Audience: External
      - Contact information: your email
      - Agree and click "Create"
-  3. Enter the project ID below`,
-  fields: {
-    projectId: { label: "GCP Project ID", type: "string", required: true },
+`);
+    const projectId = await prompter.ask("Enter the project ID (shown in the URL, e.g. my-project-489923): ");
+    return { projectId };
   },
 });
 
 // ============================================================================
-// Step 2: Guide GCP setup, collect client credentials
+// Step 3: Configure project + collect client credentials
+//
+// At this point, projectId is set from either step 2a or 2b.
+// Dynamic description embeds project-specific URLs.
 // ============================================================================
 
-const getCredentials = OnboardingFlow.InputStep.after(getProject, {
+const setupAndCredentials = OnboardingFlow.InputStep.after(enterProjectId, {
   label: "Gmail API setup",
   description: (acc) => {
     const p = acc.projectId;
-    return `Complete these steps in the Google Cloud Console:
+    return `Complete these steps for project "${p}":
 
 1. Add yourself as a test user:
    https://console.cloud.google.com/auth/audience?project=${p}
@@ -57,14 +93,16 @@ const getCredentials = OnboardingFlow.InputStep.after(getProject, {
 2. Enable the Gmail API:
    https://console.cloud.google.com/apis/library/gmail.googleapis.com?project=${p}
 
-3. Add the required scope (https://www.googleapis.com/auth/gmail.readonly):
+3. Add the required scope (gmail.readonly):
    https://console.cloud.google.com/auth/scopes?project=${p}
 
 4. Create an OAuth client (type: "Desktop app"):
    https://console.cloud.google.com/auth/clients/create?project=${p}
 
-5. Open your client and copy the Client ID and Client Secret:
-   https://console.cloud.google.com/auth/clients?project=${p}`;
+5. Open your client and copy the credentials:
+   https://console.cloud.google.com/auth/clients?project=${p}
+
+If you already have a client, skip steps 4-5 and enter your existing credentials.`;
   },
   fields: {
     clientId: { label: "Client ID", type: "string", required: true },
@@ -75,10 +113,10 @@ const getCredentials = OnboardingFlow.InputStep.after(getProject, {
 });
 
 // ============================================================================
-// Step 3: OAuth browser flow
+// Step 4: OAuth browser flow
 // ============================================================================
 
-const authenticate = OnboardingFlow.CustomStep.after(getCredentials, {
+const authenticate = OnboardingFlow.CustomStep.after(setupAndCredentials, {
   label: "Authenticate with Google",
   async execute(acc, ctx, prompter) {
     const clientSecret = await ctx.credentialStore.get(GmailClientSecret.name);
@@ -128,7 +166,7 @@ const authenticate = OnboardingFlow.CustomStep.after(getCredentials, {
     });
 
     try {
-      prompter.write("Opening browser for Google sign-in...\n");
+      prompter.write('Opening browser for Google sign-in...\n');
       prompter.write('If you see an "unverified app" warning, click "Advanced" → "Go to <app name> (unsafe)".\n\n');
       Bun.spawn(["open", consentUrl]);
 
@@ -182,7 +220,7 @@ const authenticate = OnboardingFlow.CustomStep.after(getCredentials, {
 });
 
 // ============================================================================
-// Step 4: Validate
+// Step 5: Validate
 // ============================================================================
 
 const verify = OnboardingFlow.ValidationStep.after(authenticate, {
@@ -214,5 +252,10 @@ const verify = OnboardingFlow.ValidationStep.after(authenticate, {
 // ============================================================================
 
 export const GmailOnboarding = OnboardingFlow.create<GmailConfig>([
-  getProject, getCredentials, authenticate, verify,
+  hasProjectSelect,
+  enterProjectId,
+  createProject,
+  setupAndCredentials,
+  authenticate,
+  verify,
 ]);
