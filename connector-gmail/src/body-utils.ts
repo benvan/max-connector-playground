@@ -132,3 +132,62 @@ export function stripQuotedText(body: string): string {
 
   return result.join("\n").trimEnd();
 }
+
+// ============================================================================
+// Message Parsing (shared between source derivation and entity loader)
+// ============================================================================
+
+import type { MessageResponse, ThreadMessageResponse } from "./operations.js";
+
+/** Parsed fields from a Gmail message response. */
+export interface ParsedMessage {
+  id: string;
+  threadId: string;
+  from: string;
+  to: string;
+  cc: string;
+  bcc: string;
+  subject: string;
+  snippet: string;
+  body: string;
+  date: string;
+  labelIds: string;
+  internalDate: string;
+}
+
+function getHeader(
+  headers: Array<{ name: string; value: string }>,
+  name: string,
+): string {
+  const h = headers.find((h) => h.name.toLowerCase() === name.toLowerCase());
+  return h?.value ?? "";
+}
+
+/**
+ * Parse a full Gmail message response into flat fields.
+ *
+ * Extracts headers, decodes MIME body, strips quoted text.
+ * Used by both the messages source (bulk) and the entity loader (single).
+ */
+export function parseMessageResponse(msg: MessageResponse | ThreadMessageResponse): ParsedMessage {
+  const headers = msg.payload?.headers ?? [];
+  const payload = msg.payload as GmailPayloadPart | undefined;
+  const rawBody = payload ? extractBody(payload) : "";
+  const body = stripQuotedText(rawBody);
+  const labelIds = msg.labelIds ?? [];
+
+  return {
+    id: msg.id ?? "",
+    threadId: msg.threadId ?? "",
+    from: getHeader(headers, "From"),
+    to: getHeader(headers, "To"),
+    cc: getHeader(headers, "Cc"),
+    bcc: getHeader(headers, "Bcc"),
+    subject: getHeader(headers, "Subject"),
+    snippet: msg.snippet ?? "",
+    body,
+    date: getHeader(headers, "Date"),
+    labelIds: labelIds.join(","),
+    internalDate: msg.internalDate ?? "",
+  };
+}

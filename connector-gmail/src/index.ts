@@ -1,13 +1,12 @@
 /**
  * @max/connector-gmail — Gmail connector.
  *
- * Syncs labels, messages, and threads from the authenticated Gmail account.
+ * Syncs labels, threads, and messages from the authenticated Gmail account.
  * Uses OAuth 2.0 for auth and the Gmail REST API v1 for data.
  *
- * Messages and threads are derived from a single paginated source on
- * messages.list, avoiding the m*n cost of a hierarchical graph walk.
- * Threads are a co-derivation — populated automatically with no extra
- * API calls or sync steps.
+ * Sync strategy: threads.list discovers threads, then threads.get(format=full)
+ * hydrates each thread's fields AND messages in a single API call via
+ * Source + Derivation. One call per thread, both entity types populated.
  *
  * Each message body contains only its unique content — quoted replies
  * are stripped to avoid duplicating conversation history.
@@ -29,6 +28,7 @@ import {
   GmailAccessToken,
   GmailRefreshToken,
 } from "./credentials.js";
+import { GmailOperations } from "./operations.js";
 import type { GmailConfig } from "./config.js";
 
 // ============================================================================
@@ -51,6 +51,7 @@ const GmailDef = ConnectorDef.create<GmailConfig>({
     GmailMessageResolver,
     GmailThreadResolver,
   ],
+  operations: [...GmailOperations],
 });
 
 // ============================================================================
@@ -59,10 +60,10 @@ const GmailDef = ConnectorDef.create<GmailConfig>({
 
 const GmailConnector = ConnectorModule.create<GmailConfig>({
   def: GmailDef,
-  initialise(config, credentials) {
-    const accessTokenHandle = credentials.get(GmailAccessToken);
-    const refreshTokenHandle = credentials.get(GmailRefreshToken);
-    const clientSecretHandle = credentials.get(GmailClientSecret);
+  initialise(config, platform) {
+    const accessTokenHandle = platform.credentials.get(GmailAccessToken);
+    const refreshTokenHandle = platform.credentials.get(GmailRefreshToken);
+    const clientSecretHandle = platform.credentials.get(GmailClientSecret);
 
     const api = new GmailClient(
       accessTokenHandle,
@@ -77,10 +78,10 @@ const GmailConnector = ConnectorModule.create<GmailConfig>({
       context: ctx,
       async start() {
         await api.start();
-        credentials.startRefreshSchedulers();
+        platform.credentials.startRefreshSchedulers();
       },
       async stop() {
-        credentials.stopRefreshSchedulers();
+        platform.credentials.stopRefreshSchedulers();
       },
       async health() {
         const result = await api.health();

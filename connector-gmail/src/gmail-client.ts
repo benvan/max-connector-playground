@@ -210,20 +210,20 @@ export class GmailClient {
     return data.labels ?? [];
   }
 
-  async listMessageIds(pageToken?: string): Promise<{
-    messages: Array<{ id: string; threadId: string }>;
+  async listThreadIds(pageToken?: string): Promise<{
+    threads: Array<{ id: string; snippet: string }>;
     nextPageToken?: string;
   }> {
     const params = new URLSearchParams({ maxResults: "500" });
     if (pageToken) params.set("pageToken", pageToken);
 
     const data = await this.request<{
-      messages?: Array<{ id: string; threadId: string }>;
+      threads?: Array<{ id: string; snippet: string }>;
       nextPageToken?: string;
-    }>(`/users/me/messages?${params}`);
+    }>(`/users/me/threads?${params}`);
 
     return {
-      messages: data.messages ?? [],
+      threads: data.threads ?? [],
       nextPageToken: data.nextPageToken,
     };
   }
@@ -234,19 +234,14 @@ export class GmailClient {
     );
   }
 
-  async getMessagesBatch(messageIds: string[]): Promise<Record<string, unknown>[]> {
-    const results: Record<string, unknown>[] = [];
-    const BATCH_SIZE = 10;
+  async getLabel(labelId: string): Promise<{ id: string; name: string; type: string }> {
+    return this.request(`/users/me/labels/${encodeURIComponent(labelId)}`);
+  }
 
-    for (let i = 0; i < messageIds.length; i += BATCH_SIZE) {
-      const batch = messageIds.slice(i, i + BATCH_SIZE);
-      const batchResults = await Promise.all(
-        batch.map((id) => this.getMessage(id)),
-      );
-      results.push(...batchResults);
-    }
-
-    return results;
+  async getThreadFull(threadId: string): Promise<Record<string, unknown>> {
+    return this.request<Record<string, unknown>>(
+      `/users/me/threads/${threadId}?format=full`,
+    );
   }
 
   // --------------------------------------------------------------------------
